@@ -4,8 +4,8 @@
 # Backs up settings.json before modifying.
 #
 # Usage:
-#   ./install.sh              # install
-#   ./install.sh --uninstall  # remove hook entry from settings.json (keeps script file)
+#   ./install.sh              # install or update
+#   ./install.sh --uninstall  # remove the hook from settings.json (keeps script file)
 
 set -euo pipefail
 
@@ -19,10 +19,10 @@ HOOKS_DIR="${CLAUDE_DIR}/hooks"
 SETTINGS="${CLAUDE_DIR}/settings.json"
 SCRIPT_NAME="slopsquat-guard.py"
 SCRIPT_DEST="${HOOKS_DIR}/${SCRIPT_NAME}"
-HOOK_COMMAND="python3 ${SCRIPT_DEST/#$HOME/~}"
 SCRIPT_URL="https://raw.githubusercontent.com/razazu/slopsquat-guard/main/${SCRIPT_NAME}"
 INSTALLER_PATH="${BASH_SOURCE[0]:-}"
 DOWNLOAD_FILE=""
+PYTHON=""
 
 cleanup() {
   if [[ -n "${DOWNLOAD_FILE}" ]]; then
@@ -36,7 +36,14 @@ warn() { printf "${YELLOW}==>${NC} %s\n" "$1"; }
 fail() { printf "${RED}==>${NC} %s\n" "$1" >&2; exit 1; }
 
 require_python() {
-  command -v python3 >/dev/null 2>&1 || fail "python3 not found in PATH. Please install Python 3.8+."
+  local candidate
+  for candidate in python3 python "py -3"; do
+    if ${candidate} -c 'import sys; sys.exit(sys.version_info < (3, 8))' >/dev/null 2>&1 </dev/null; then
+      PYTHON="${candidate}"
+      return
+    fi
+  done
+  fail "No working Python 3.8+ found (tried python3, python and py -3). Please install Python first."
 }
 
 ensure_settings() {
@@ -61,6 +68,44 @@ download_script() {
   say "Downloaded ${SCRIPT_NAME}"
 }
 
+update_settings() {
+  ${PYTHON} - "$1" "${SETTINGS}" "${2:-}" <<'PY'
+import json, pathlib, sys
+
+action, settings_file, hook_command = sys.argv[1:4]
+settings_path = pathlib.Path(settings_file)
+data = json.loads(settings_path.read_text(encoding="utf-8-sig"))
+hooks = data.setdefault("hooks", {})
+
+entries = []
+removed = 0
+for entry in hooks.get("PreToolUse") or []:
+    inner = entry.get("hooks") or []
+    kept = [h for h in inner if "slopsquat-guard.py" not in (h.get("command") or "")]
+    if len(kept) == len(inner):
+        entries.append(entry)
+        continue
+    removed += len(inner) - len(kept)
+    if kept:
+        entries.append({**entry, "hooks": kept})
+
+if action == "register":
+    entries.append({
+        "matcher": "Bash|PowerShell",
+        "hooks": [{"type": "command", "command": hook_command, "timeout": 30}],
+    })
+    print("hook registered for Bash and PowerShell")
+else:
+    print(f"removed {removed} slopsquat-guard registration(s)")
+
+if entries:
+    hooks["PreToolUse"] = entries
+else:
+    hooks.pop("PreToolUse", None)
+settings_path.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
+PY
+}
+
 install_hook() {
   require_python
 
@@ -80,66 +125,18 @@ install_hook() {
   say "Installed ${SCRIPT_DEST}"
 
   backup_settings
-
-  python3 - "$SETTINGS" "$HOOK_COMMAND" <<'PY'
-import json, pathlib, sys
-settings_path = pathlib.Path(sys.argv[1])
-hook_command = sys.argv[2]
-data = json.loads(settings_path.read_text())
-hooks = data.setdefault("hooks", {})
-pre = hooks.setdefault("PreToolUse", [])
-
-# Remove any prior slopsquat-guard registration (idempotent install)
-filtered = []
-for entry in pre:
-    inner = entry.get("hooks", []) or []
-    if any("slopsquat-guard.py" in (h.get("command") or "") for h in inner):
-        continue
-    filtered.append(entry)
-
-filtered.append({
-    "matcher": "Bash",
-    "hooks": [{
-        "type": "command",
-        "command": hook_command,
-        "timeout": 10
-    }]
-})
-hooks["PreToolUse"] = filtered
-settings_path.write_text(json.dumps(data, indent=2))
-print("hook registered for matcher=Bash")
-PY
+  update_settings register "${PYTHON} ~/.claude/hooks/${SCRIPT_NAME}"
 
   say "Hook registered in ${SETTINGS}"
-  say "Done. The next Bash command Claude Code runs will be checked."
+  say "Done. New Claude Code sessions will check package installs."
 }
 
 uninstall_hook() {
+  require_python
   ensure_settings
   backup_settings
-  python3 - "$SETTINGS" <<'PY'
-import json, pathlib, sys
-settings_path = pathlib.Path(sys.argv[1])
-data = json.loads(settings_path.read_text())
-hooks = data.get("hooks", {})
-pre = hooks.get("PreToolUse", []) or []
-new_pre = []
-removed = 0
-for entry in pre:
-    inner = entry.get("hooks", []) or []
-    if any("slopsquat-guard.py" in (h.get("command") or "") for h in inner):
-        removed += 1
-        continue
-    new_pre.append(entry)
-if not new_pre:
-    hooks.pop("PreToolUse", None)
-else:
-    hooks["PreToolUse"] = new_pre
-data["hooks"] = hooks
-settings_path.write_text(json.dumps(data, indent=2))
-print(f"removed {removed} slopsquat-guard registration(s)")
-PY
-  warn "Hook entry removed from settings.json. The script file at ${SCRIPT_DEST} was kept; delete it manually if desired."
+  update_settings remove
+  warn "Hook removed from settings.json. The script file at ${SCRIPT_DEST} was kept; delete it manually if desired."
 }
 
 case "${1:-}" in
@@ -152,7 +149,7 @@ case "${1:-}" in
   *)
     cat <<EOF
 Usage:
-  $0              Install slopsquat-guard hook
+  $0              Install or update the slopsquat-guard hook
   $0 --uninstall  Remove the hook from settings.json
 EOF
     exit 1
