@@ -20,6 +20,16 @@ SETTINGS="${CLAUDE_DIR}/settings.json"
 SCRIPT_NAME="slopsquat-guard.py"
 SCRIPT_DEST="${HOOKS_DIR}/${SCRIPT_NAME}"
 HOOK_COMMAND="python3 ${SCRIPT_DEST/#$HOME/~}"
+SCRIPT_URL="https://raw.githubusercontent.com/razazu/slopsquat-guard/main/${SCRIPT_NAME}"
+INSTALLER_PATH="${BASH_SOURCE[0]:-}"
+DOWNLOAD_FILE=""
+
+cleanup() {
+  if [[ -n "${DOWNLOAD_FILE}" ]]; then
+    rm -f "${DOWNLOAD_FILE}"
+  fi
+}
+trap cleanup EXIT
 
 say()  { printf "${GREEN}==>${NC} %s\n" "$1"; }
 warn() { printf "${YELLOW}==>${NC} %s\n" "$1"; }
@@ -44,19 +54,26 @@ backup_settings() {
   say "Backed up settings.json to settings.json.bak.${stamp}"
 }
 
+download_script() {
+  command -v curl >/dev/null 2>&1 || fail "curl not found in PATH. Clone the repo and run ./install.sh instead."
+  DOWNLOAD_FILE=$(mktemp)
+  curl -fsSL "${SCRIPT_URL}" -o "${DOWNLOAD_FILE}" || fail "Could not download ${SCRIPT_URL}. Nothing was installed."
+  say "Downloaded ${SCRIPT_NAME}"
+}
+
 install_hook() {
   require_python
-  ensure_settings
-  mkdir -p "${HOOKS_DIR}"
 
   local source_script
-  if [[ -f "$(dirname "$0")/${SCRIPT_NAME}" ]]; then
-    source_script="$(dirname "$0")/${SCRIPT_NAME}"
-  elif [[ -f "${SCRIPT_NAME}" ]]; then
-    source_script="${SCRIPT_NAME}"
+  if [[ -n "${INSTALLER_PATH}" && -f "$(dirname "${INSTALLER_PATH}")/${SCRIPT_NAME}" ]]; then
+    source_script="$(dirname "${INSTALLER_PATH}")/${SCRIPT_NAME}"
   else
-    fail "${SCRIPT_NAME} not found next to install.sh."
+    download_script
+    source_script="${DOWNLOAD_FILE}"
   fi
+
+  ensure_settings
+  mkdir -p "${HOOKS_DIR}"
 
   cp "${source_script}" "${SCRIPT_DEST}"
   chmod +x "${SCRIPT_DEST}"

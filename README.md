@@ -66,7 +66,7 @@ cd slopsquat-guard
 
 The installer:
 
-1. Copies `slopsquat-guard.py` to `~/.claude/hooks/`
+1. Copies `slopsquat-guard.py` to `~/.claude/hooks/` (the one-line install downloads it from this repo first)
 2. Registers the hook under `PreToolUse` in `~/.claude/settings.json`
 3. Backs up your existing `settings.json` first
 
