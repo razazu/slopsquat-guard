@@ -1,0 +1,71 @@
+name: Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  tests:
+    name: Python ${{ matrix.python }} on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-24.04, python: "3.8" }
+          - { os: ubuntu-latest, python: "3.14" }
+          - { os: macos-latest, python: "3.8" }
+          - { os: macos-latest, python: "3.14" }
+          - { os: windows-latest, python: "3.8" }
+          - { os: windows-latest, python: "3.14" }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Show versions
+        run: |
+          python --version
+          bash --version
+      - name: Run the tests
+        run: python -m unittest discover -s tests -v
+
+  install:
+    name: Install and use on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Install the hook
+        run: bash install.sh
+      - name: Allow real packages and block invented ones
+        run: |
+          hook=$(grep -o '"command": "[^"]*' ~/.claude/settings.json | cut -d'"' -f4)
+          echo "Registered command: $hook"
+          expect() {
+            local status=0
+            printf '{"tool_name":"Bash","tool_input":{"command":"%s"}}' "$2" | bash -c "$hook" || status=$?
+            echo "exit $status, expected $1: $2"
+            test "$status" -eq "$1"
+          }
+          expect 0 "npm install react"
+          expect 0 "pip install requests"
+          expect 2 "npm install slopsquat-guard-missing-package"
+          expect 2 "pip install slopsquat-guard-missing-package"
