@@ -44,7 +44,7 @@ jobs:
   install:
     name: Install and use on ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 10
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
@@ -53,19 +53,33 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - name: Install the hook
-        run: bash install.sh
-      - name: Allow real packages and block invented ones
+      - name: Install from a clone and use the hook
         run: |
-          hook=$(grep -o '"command": "[^"]*' ~/.claude/settings.json | cut -d'"' -f4)
-          echo "Registered command: $hook"
-          expect() {
-            local status=0
-            printf '{"tool_name":"Bash","tool_input":{"command":"%s"}}' "$2" | bash -c "$hook" || status=$?
-            echo "exit $status, expected $1: $2"
-            test "$status" -eq "$1"
-          }
-          expect 0 "npm install react"
-          expect 0 "pip install requests"
-          expect 2 "npm install slopsquat-guard-missing-package"
-          expect 2 "pip install slopsquat-guard-missing-package"
+          bash install.sh
+          bash tests/check_installed_hook.sh
+      - name: Wait until GitHub serves the pushed files
+        if: github.event_name == 'push'
+        run: |
+          for file in install.sh slopsquat-guard.py; do
+            url="https://raw.githubusercontent.com/$GITHUB_REPOSITORY/main/$file"
+            expected=$(git rev-parse "HEAD:$file")
+            for attempt in $(seq 40); do
+              served=$(curl -fsSL "$url" | git hash-object --stdin) || served=""
+              if [ "$served" = "$expected" ]; then
+                echo "$file is up to date"
+                continue 2
+              fi
+              sleep 10
+            done
+            echo "::error::$url still serves another version"
+            exit 1
+          done
+      - name: Install with the one-line command from the README and use the hook
+        run: |
+          check="$PWD/tests/check_installed_hook.sh"
+          one_line=$(tr -d '\r' < README.md | grep -m1 -E '^curl .*install\.sh \| bash$')
+          export HOME="$RUNNER_TEMP/one-line-home"
+          mkdir -p "$HOME"
+          cd "$HOME"
+          bash -c "$one_line"
+          bash "$check"
