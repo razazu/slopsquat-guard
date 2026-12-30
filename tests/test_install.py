@@ -26,7 +26,7 @@ class Installer(unittest.TestCase):
 
     def add_tool(self, name, body):
         path = self.tools / name
-        path.write_text(f"#!/bin/sh\n{body}\n", encoding="utf-8", newline="\n")
+        path.write_bytes(f"#!/bin/sh\n{body}\n".encode("utf-8"))
         path.chmod(0o755)
 
     def python_tool(self):
